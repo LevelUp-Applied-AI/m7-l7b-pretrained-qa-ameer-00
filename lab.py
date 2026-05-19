@@ -53,16 +53,21 @@ def load_examples(data_path: str) -> pd.DataFrame:
 # -- Task 1: Normalization + EM + F1 (same as drill) -------------------------
 
 def normalize_answer(s: str) -> str:
-    """SQuAD-style normalization (see drill / reading)."""
-    # TODO: apply the four-step SQuAD normalization (lowercase, strip articles, strip punctuation, collapse whitespace);
-    #       remember the article strip needs word-boundary regex
-    raise NotImplementedError("normalize_answer not implemented")
+    """SQuAD-style normalization: lowercase, strip articles, strip punctuation, collapse whitespace."""
+    # Step 1: lowercase
+    s = s.lower()
+    # Step 2: strip articles (a, an, the) at word boundaries
+    s = re.sub(r"\b(a|an|the)\b", " ", s)
+    # Step 3: strip punctuation
+    s = "".join(ch for ch in s if ch not in string.punctuation)
+    # Step 4: collapse whitespace
+    s = " ".join(s.split())
+    return s
 
 
 def exact_match(pred: str, gold: str) -> int:
     """Return 1 if normalized prediction equals normalized gold."""
-    # TODO: compare normalized values, return int
-    raise NotImplementedError("exact_match not implemented")
+    return int(normalize_answer(pred) == normalize_answer(gold))
 
 
 def token_f1(pred: str, gold: str) -> float:
@@ -74,16 +79,47 @@ def token_f1(pred: str, gold: str) -> float:
       - one empty -> 0.0
     Returns float in [0.0, 1.0]; never NaN.
     """
-    # TODO: normalize, split, handle empty, compute multiset overlap, return F1
-    raise NotImplementedError("token_f1 not implemented")
+    pred_tokens = normalize_answer(pred).split()
+    gold_tokens = normalize_answer(gold).split()
+
+    # Both empty
+    if len(pred_tokens) == 0 and len(gold_tokens) == 0:
+        return 1.0
+    # One empty
+    if len(pred_tokens) == 0 or len(gold_tokens) == 0:
+        return 0.0
+
+    # Compute multiset overlap
+    pred_counts = {}
+    for t in pred_tokens:
+        pred_counts[t] = pred_counts.get(t, 0) + 1
+
+    gold_counts = {}
+    for t in gold_tokens:
+        gold_counts[t] = gold_counts.get(t, 0) + 1
+
+    overlap = 0
+    for token, count in pred_counts.items():
+        overlap += min(count, gold_counts.get(token, 0))
+
+    precision = overlap / len(pred_tokens)
+    recall = overlap / len(gold_tokens)
+
+    if precision + recall == 0:
+        return 0.0
+
+    f1 = 2 * precision * recall / (precision + recall)
+    return f1
 
 
 # -- Task 2: Build the QA pipeline -------------------------------------------
 
 def build_qa_pipeline(model_name: str):
     """Construct a Hugging Face question-answering pipeline."""
-    # TODO: build a question-answering pipeline using the given model name (same as the drill)
-    raise NotImplementedError("build_qa_pipeline not implemented")
+    import torch
+    from transformers import pipeline
+    device = 0 if torch.cuda.is_available() else -1
+    return pipeline("question-answering", model=model_name, device=device)
 
 
 # -- Task 3: Predict one answer ---------------------------------------------
@@ -94,8 +130,8 @@ def predict_one(qa, question: str, context: str) -> str:
 
     Returns the answer STRING only (not the full pipeline output dict).
     """
-    # TODO: invoke the pipeline on the (question, context) pair and return only the predicted answer string
-    raise NotImplementedError("predict_one not implemented")
+    result = qa(question=question, context=context)
+    return result["answer"]
 
 
 # -- Task 4: Evaluate over the dataset ---------------------------------------
@@ -116,9 +152,40 @@ def evaluate_qa(qa, examples: pd.DataFrame) -> dict:
         }
     context_excerpt is the first 80 chars of the context (CSV-friendly).
     """
-    # TODO: iterate over examples, call predict_one, compute em + f1
-    # TODO: build predictions list, aggregate em/f1, return
-    raise NotImplementedError("evaluate_qa not implemented")
+    predictions = []
+    em_scores = []
+    f1_scores = []
+
+    for _, row in examples.iterrows():
+        qid = row["qid"]
+        question = row["question"]
+        context = row["context"]
+        gold_answer = row["gold_answer"]
+
+        predicted_answer = predict_one(qa, question, context)
+
+        em = exact_match(predicted_answer, gold_answer)
+        f1 = token_f1(predicted_answer, gold_answer)
+
+        em_scores.append(em)
+        f1_scores.append(f1)
+
+        predictions.append({
+            "qid": qid,
+            "question": question,
+            "context_excerpt": str(context)[:80],
+            "gold_answer": gold_answer,
+            "predicted_answer": predicted_answer,
+            "em": em,
+            "f1": f1,
+        })
+
+    return {
+        "em": sum(em_scores) / len(em_scores),
+        "f1": sum(f1_scores) / len(f1_scores),
+        "n": len(predictions),
+        "predictions": predictions,
+    }
 
 
 # -- Task 5: Orchestrate -----------------------------------------------------
